@@ -1,0 +1,6 @@
+{
+  "name": "Nova AI",
+  "description": "NOVA AI — Hybrid cloud and local personal intelligence assistant with Arabic RTL 3D UI, voice, smart memory, files, life management, and multi-step agents.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

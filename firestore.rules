@@ -1,0 +1,318 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'ghifaramamo@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidReferralCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidCardCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             data.preferredLanguage is string && data.preferredLanguage in ['ar', 'en'] &&
+             data.role is string && data.role in ['USER', 'ADMIN'] &&
+             data.status is string && data.status in ['PENDING', 'APPROVED', 'BANNED'] &&
+             data.proActive is bool &&
+             data.points is int && data.points >= 0 && data.points <= 100000000 &&
+             data.welcomeBonusClaimed is bool &&
+             data.aiRequestsUsed is int && data.aiRequestsUsed >= 0 && data.aiRequestsUsed <= 100000000 &&
+             data.aiQuotaLimit is int && data.aiQuotaLimit >= 0 && data.aiQuotaLimit <= 100000000 &&
+             isValidReferralCode(data.referralCode) &&
+             (!('referredByCode' in data) || isValidReferralCode(data.referredByCode)) &&
+             data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 1000000 &&
+             data.redeemedCardsCount is int && data.redeemedCardsCount >= 0 && data.redeemedCardsCount <= 1000000 &&
+             (!('lastRedeemedCardCode' in data) || isValidCardCode(data.lastRedeemedCardCode)) &&
+             (!('accessNote' in data) || (data.accessNote is string && data.accessNote.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRechargeCard(data, cardId) {
+      return isValidCardCode(cardId) &&
+             data.code is string && data.code == cardId &&
+             data.pointsValue is int && data.pointsValue >= 0 && data.pointsValue <= 1000000 &&
+             data.grantsPro is bool &&
+             data.status is string && data.status in ['AVAILABLE', 'REDEEMED', 'DISABLED'] &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             (!('redeemedByUid' in data) || (data.redeemedByUid is string && data.redeemedByUid.size() <= 128)) &&
+             (!('redeemedByEmail' in data) || (data.redeemedByEmail is string && data.redeemedByEmail.size() <= 160)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('redeemedAt' in data) || (data.redeemedAt is timestamp && data.redeemedAt <= request.time));
+    }
+
+    function userRequiredKeysPresent(data) {
+      return data.keys().hasAll([
+        'userId', 'displayName', 'preferredLanguage', 'role', 'status', 'proActive',
+        'points', 'welcomeBonusClaimed', 'aiRequestsUsed', 'aiQuotaLimit',
+        'referralCode', 'referralCount', 'redeemedCardsCount', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'userId', 'displayName', 'email', 'preferredLanguage', 'role', 'status', 'proActive',
+        'points', 'welcomeBonusClaimed', 'aiRequestsUsed', 'aiQuotaLimit',
+        'referralCode', 'referredByCode', 'referralCount', 'redeemedCardsCount',
+        'lastRedeemedCardCode', 'accessNote', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{userId} — Account, Approval, AI Quota, Wallet, Referrals
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      // Create: standard user starts PENDING with 50 welcome pts; Admin starts APPROVED + Pro
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       userRequiredKeysPresent(incoming()) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().points == 50 &&
+                       incoming().welcomeBonusClaimed == true &&
+                       incoming().aiRequestsUsed == 0 &&
+                       incoming().referralCount == 0 &&
+                       incoming().redeemedCardsCount == 0 &&
+                       !('referredByCode' in incoming()) &&
+                       !('lastRedeemedCardCode' in incoming()) &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().role == 'ADMIN' &&
+                           incoming().status == 'APPROVED' &&
+                           incoming().proActive == true &&
+                           incoming().aiQuotaLimit >= 25
+                         ) ||
+                         (
+                           !isAdmin() &&
+                           incoming().role == 'USER' &&
+                           incoming().status == 'PENDING' &&
+                           incoming().proActive == false &&
+                           incoming().aiQuotaLimit == 25
+                         )
+                       );
+
+      // Update:
+      // 1) Admin full governance over approval status, Pro toggle, points, AI quota, usage reset
+      // 2) Owner profile preferences (displayName, email, preferredLanguage, accessNote)
+      // 3) Owner AI consumption increment (APPROVED + within quota/Pro)
+      // 4) Owner atomic Recharge Card redemption (cross-validated with /recharge_cards/{code})
+      // 5) Owner setting referredByCode once (paired with /referrals/{userId} creation)
+      // 6) Invitee atomic update of inviter's referralCount + (+50 pts when referralCount >= 2)
+      allow update: if isValidId(userId) &&
+                       userRequiredKeysPresent(incoming()) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().role == existing().role &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().welcomeBonusClaimed == existing().welcomeBonusClaimed &&
+                       incoming().referralCode == existing().referralCode &&
+                       (
+                         // Branch 1: Admin governance
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'email', 'preferredLanguage', 'status',
+                             'proActive', 'points', 'aiRequestsUsed', 'aiQuotaLimit', 'updatedAt'
+                           ])
+                         ) ||
+                         // Branch 2: Owner profile & note update
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'email', 'preferredLanguage', 'accessNote', 'updatedAt'
+                           ])
+                         ) ||
+                         // Branch 3: Owner AI request usage increment
+                         (
+                           isOwner(userId) &&
+                           existing().status == 'APPROVED' &&
+                           (existing().proActive == true || existing().aiRequestsUsed < existing().aiQuotaLimit) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['aiRequestsUsed', 'updatedAt']) &&
+                           incoming().aiRequestsUsed == existing().aiRequestsUsed + 1
+                         ) ||
+                         // Branch 4: Owner atomic Recharge Card redemption
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'points', 'proActive', 'redeemedCardsCount', 'lastRedeemedCardCode', 'updatedAt'
+                           ]) &&
+                           incoming().lastRedeemedCardCode is string &&
+                           isValidCardCode(incoming().lastRedeemedCardCode) &&
+                           exists(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)) &&
+                           get(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)).data.status == 'AVAILABLE' &&
+                           getAfter(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)).data.status == 'REDEEMED' &&
+                           getAfter(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)).data.redeemedByUid == userId &&
+                           incoming().redeemedCardsCount == existing().redeemedCardsCount + 1 &&
+                           incoming().points == existing().points + get(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)).data.pointsValue &&
+                           incoming().proActive == (existing().proActive || get(/databases/$(database)/documents/recharge_cards/$(incoming().lastRedeemedCardCode)).data.grantsPro)
+                         ) ||
+                         // Branch 5: Owner binds referral code once in the same transaction creating /referrals/{uid}
+                         (
+                           isOwner(userId) &&
+                           !('referredByCode' in existing()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['referredByCode', 'updatedAt']) &&
+                           isValidReferralCode(incoming().referredByCode) &&
+                           !exists(/databases/$(database)/documents/referrals/$(userId)) &&
+                           existsAfter(/databases/$(database)/documents/referrals/$(userId)) &&
+                           getAfter(/databases/$(database)/documents/referrals/$(userId)).data.codeUsed == incoming().referredByCode &&
+                           getAfter(/databases/$(database)/documents/referrals/$(userId)).data.inviterUid != userId
+                         ) ||
+                         // Branch 6: Invitee atomically increments inviter's referralCount and grants +50 pts from 2nd invite onward
+                         (
+                           isSignedIn() &&
+                           request.auth.uid != userId &&
+                           !exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
+                           existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
+                           getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.inviterUid == userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['referralCount', 'points', 'updatedAt']) &&
+                           incoming().referralCount == existing().referralCount + 1 &&
+                           incoming().points == existing().points + (incoming().referralCount >= 2 ? 50 : 0)
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // /referral_codes/{code} — Minimal non-PII code-to-UID lookup
+    // ------------------------------------------------------------------
+    match /referral_codes/{code} {
+      allow get: if isSignedIn() && isValidReferralCode(code);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidReferralCode(code) &&
+                       incoming().keys().hasAll(['code', 'ownerUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'ownerUid', 'createdAt']) &&
+                       incoming().code == code &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /referrals/{referredUid} — Immutable referral ledger
+    // ------------------------------------------------------------------
+    match /referrals/{referredUid} {
+      allow get: if isValidId(referredUid) &&
+                    (isAdmin() || (isSignedIn() && (request.auth.uid == referredUid || existing().inviterUid == request.auth.uid)));
+
+      allow list: if isAdmin() || (isSignedIn() && resource.data.inviterUid == request.auth.uid);
+
+      allow create: if isValidId(referredUid) &&
+                       isSignedIn() &&
+                       request.auth.uid == referredUid &&
+                       incoming().keys().hasAll([
+                         'referredUid', 'referredName', 'inviterUid',
+                         'codeUsed', 'inviterReferralNumber', 'bonusAwardedToInviter', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'referredUid', 'referredEmail', 'referredName', 'inviterUid',
+                         'codeUsed', 'inviterReferralNumber', 'bonusAwardedToInviter', 'createdAt'
+                       ]) &&
+                       incoming().referredUid == request.auth.uid &&
+                       (!('referredEmail' in incoming()) || (incoming().referredEmail is string && incoming().referredEmail.size() <= 160)) &&
+                       incoming().referredName is string && incoming().referredName.size() >= 1 && incoming().referredName.size() <= 100 &&
+                       incoming().inviterUid is string && incoming().inviterUid != request.auth.uid &&
+                       isValidReferralCode(incoming().codeUsed) &&
+                       incoming().inviterReferralNumber is int && incoming().inviterReferralNumber >= 1 &&
+                       incoming().bonusAwardedToInviter is int &&
+                       incoming().bonusAwardedToInviter == (incoming().inviterReferralNumber >= 2 ? 50 : 0) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       exists(/databases/$(database)/documents/referral_codes/$(incoming().codeUsed)) &&
+                       get(/databases/$(database)/documents/referral_codes/$(incoming().codeUsed)).data.ownerUid == incoming().inviterUid &&
+                       existsAfter(/databases/$(database)/documents/users/$(incoming().inviterUid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(incoming().inviterUid)).data.referralCount == incoming().inviterReferralNumber &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredByCode == incoming().codeUsed;
+
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /recharge_cards/{cardId} — Admin top-up cards & user redemption
+    // ------------------------------------------------------------------
+    match /recharge_cards/{cardId} {
+      allow get: if isSignedIn() && isValidCardCode(cardId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidCardCode(cardId) &&
+                       incoming().keys().hasAll(['code', 'pointsValue', 'grantsPro', 'status', 'createdByUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'pointsValue', 'grantsPro', 'status', 'createdByUid', 'createdAt']) &&
+                       incoming().status == 'AVAILABLE' &&
+                       incoming().createdByUid == request.auth.uid &&
+                       isValidRechargeCard(incoming(), cardId);
+
+      allow update: if isValidCardCode(cardId) &&
+                       isValidRechargeCard(incoming(), cardId) &&
+                       incoming().code == existing().code &&
+                       incoming().pointsValue == existing().pointsValue &&
+                       incoming().grantsPro == existing().grantsPro &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+                           existing().status != 'REDEEMED'
+                         ) ||
+                         (
+                           isSignedIn() &&
+                           existing().status == 'AVAILABLE' &&
+                           incoming().status == 'REDEEMED' &&
+                           incoming().redeemedByUid == request.auth.uid &&
+                           incoming().redeemedAt is timestamp && incoming().redeemedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'redeemedByUid', 'redeemedByEmail', 'redeemedAt'
+                           ]) &&
+                           exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                           existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastRedeemedCardCode == cardId &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.redeemedCardsCount ==
+                             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.redeemedCardsCount + 1
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidCardCode(cardId);
+    }
+  }
+}

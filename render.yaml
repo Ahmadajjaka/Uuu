@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: nova-ai-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NUMES_API_KEY
+        sync: false
+      - key: NUMES_BASE_URL
+        value: https://api.numes.ai/api/v1
+      - key: DEFAULT_MODEL
+        value: deepseek/deepseek-v4.1-flash:free
+      - key: ALLOW_PAID_FALLBACK
+        value: "false"
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: RATE_LIMIT_MAX_REQUESTS
+        value: "30"

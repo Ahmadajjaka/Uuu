@@ -1,11 +1,28 @@
-<div align="center">
+# NOVA AI — Your Personal Intelligence
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Hybrid Personal AI Assistant for Android (Kotlin + Jetpack Compose) combining **DeepSeek V4.1 Flash** via **Numes AI** secure proxy with local **llama.cpp GGUF** models, **Arabic-first RTL** 3D Glassmorphic UI, **Global Floating Voice AI**, **Smart Memory**, **AI Files Center**, **Life Management**, **7 Multi-Step AI Agents**, and optional **Google Sign-In + Firestore** cloud sync (with full **Guest Mode**).
 
-  <h1>Built with AI Studio</h2>
+## Project Structure
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- `/app` — Native Android application (`com.aistudio.novaai.k7m4xp`)
+- `/backend` — Deployable Node.js/TypeScript Express proxy protecting `NUMES_API_KEY`
+- `/docs` — Setup guides for Numes AI, Local GGUF models, and APK building/testing
+- `/firestore.rules` & `/firebase-blueprint.json` — Zero-trust Firestore rules for optional sync
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Building the Android APK
 
-</div>
+```bash
+gradle :app:assembleDebug
+```
+
+The APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Running Automated Tests
+
+```bash
+# Local JVM + Robolectric tests
+gradle :app:testDebugUnitTest
+
+# Firestore security rules tests (with emulator on 127.0.0.1:8085)
+FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
+```

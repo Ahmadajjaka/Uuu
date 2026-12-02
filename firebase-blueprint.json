@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Google-authenticated NOVA AI account state, approval status, wallet points, AI quota, and referral counters. Personal AI chats, memories, files, and life items are NEVER stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["ar", "en"] },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "BANNED"] },
+        "proActive": { "type": "boolean" },
+        "points": { "type": "integer" },
+        "welcomeBonusClaimed": { "type": "boolean" },
+        "aiRequestsUsed": { "type": "integer" },
+        "aiQuotaLimit": { "type": "integer" },
+        "referralCode": { "type": "string" },
+        "referredByCode": { "type": "string" },
+        "referralCount": { "type": "integer" },
+        "redeemedCardsCount": { "type": "integer" },
+        "lastRedeemedCardCode": { "type": "string" },
+        "accessNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "preferredLanguage",
+        "role",
+        "status",
+        "proActive",
+        "points",
+        "welcomeBonusClaimed",
+        "aiRequestsUsed",
+        "aiQuotaLimit",
+        "referralCode",
+        "referralCount",
+        "redeemedCardsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralCodeIndex": {
+      "title": "ReferralCodeIndex",
+      "description": "Lookup index mapping a public referral code to its owner UID without exposing user PII",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Immutable referral audit record awarding +50 points to the inviter starting from their 2nd invited user",
+      "type": "object",
+      "properties": {
+        "referredUid": { "type": "string" },
+        "referredEmail": { "type": "string" },
+        "referredName": { "type": "string" },
+        "inviterUid": { "type": "string" },
+        "codeUsed": { "type": "string" },
+        "inviterReferralNumber": { "type": "integer" },
+        "bonusAwardedToInviter": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referredUid",
+        "referredName",
+        "inviterUid",
+        "codeUsed",
+        "inviterReferralNumber",
+        "bonusAwardedToInviter",
+        "createdAt"
+      ]
+    },
+    "RechargeCard": {
+      "title": "RechargeCard",
+      "description": "Admin-generated top-up card for adding points and optionally unlocking Pro features",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "pointsValue": { "type": "integer" },
+        "grantsPro": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "REDEEMED", "DISABLED"] },
+        "createdByUid": { "type": "string" },
+        "redeemedByUid": { "type": "string" },
+        "redeemedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "pointsValue", "grantsPro", "status", "createdByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Account gate, approval status, AI quota, points balance, and referral totals"
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCodeIndex" },
+      "description": "Referral code lookup index for invite validation"
+    },
+    "/referrals/{referredUid}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Referral ledger tracking inviter, invitee, and 50-point bonuses"
+    },
+    "/recharge_cards/{cardId}": {
+      "schema": { "$ref": "#/entities/RechargeCard" },
+      "description": "Admin recharge cards and redemption ledger"
+    }
+  }
+}
